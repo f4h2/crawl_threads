@@ -1,15 +1,13 @@
 import asyncio
-import json
-from datetime import datetime
 import pytz
-from playwright.async_api import async_playwright
 import logging
-import random
-import re
+
 
 from playwright_utils import init_playwright_async, close_playwright_async
 from logger_config import setup_logging
-from utils import random_delay
+from config import Config
+from connection.mongoDB import MongoDBConnection
+from utils import random_delay, get_accounts_and_keywords, get_total_pages
 from utils import extract_post_data, extract_reply_data, save_json_to_file, human_like_hover, human_like_scroll, \
     push_data_to_kafka
 
@@ -34,9 +32,11 @@ async def crawl_threads(page, keyword=None, account=None, max_posts=10):
                     if any(q in request_body for q in [
                         'BarcelonaFeedPaginationDirectQuery',
                         'text_post_app_timeline',
-                        'BarcelonaProfileThreadsTabRefetchableDirectQuery'
+                        'BarcelonaProfileThreadsTabRefetchableDirectQuery',
+                        'BarcelonaSearchResultsRefetchableQuery'
                     ]):
                         response_data = await response.json()
+                        # logger.info(f"GraphQL Response: {json.dumps(response_data, indent=2)}")
                         graphql_responses_posts.append(response_data)
         except Exception as e:
             logger.debug(f"Error: {e}")
@@ -85,6 +85,8 @@ async def crawl_threads(page, keyword=None, account=None, max_posts=10):
 
             if graphql_responses_posts:
                 for response_data in graphql_responses_posts:
+                    # print(f"========== keyword : {keyword}")
+                    # print(f"========== response_data: {response_data}")
                     try:
                         # feed_data = response_data.get('data', {}).get('feedData', {})
                         if keyword:
@@ -179,7 +181,7 @@ async def crawl_replies_graphql(page, post_link,doc_id, max_replies=30):
         await human_like_hover(page)
 
         logger.info("Scrolling to trigger GraphQL requests...")
-        for i in range(20):
+        for i in range(25):
             await page.evaluate('window.scrollBy(0, 500)')
             await random_delay(1, 1.5)
             # await human_like_scroll(page, duration=2)
@@ -235,10 +237,11 @@ async def crawl_replies_graphql(page, post_link,doc_id, max_replies=30):
 
 
 async def main():
-    playwright, browser, context, page = await init_playwright_async(
+    playwright, browser, context, playwright_page = await init_playwright_async(
         headless=False,
         slow_mo=100
     )
+    all_posts = []
 
     try:
         logger.info("=" * 80)
@@ -248,13 +251,34 @@ async def main():
         # Step 1: Crawl posts
         logger.info("\n[STEP 1] Crawling posts...")
 
-        posts = await crawl_threads(page=page,account="everydayisjuneteenth", max_posts=50)
-        # posts = await crawl_threads(page=page,keyword="america", max_posts=50)
+        mongo_conn = MongoDBConnection()
+        mongo_conn.connect()
 
-        if posts:
-            logger.info(f"✓ Crawled {len(posts)} posts")
-            # push_data_to_kafka("vnsocial_indexing_crawl_threads",posts)
-            save_json_to_file(posts, "posts")
+        limit = 10
+        total_pages = get_total_pages(mongo_conn, limit)
+
+        for page_index in range(1, total_pages + 1):
+            accounts, keywords = get_accounts_and_keywords(mongo_conn, page_index, limit)
+            logger.info(f"Page {page_index}: {len(accounts)} accounts, {len(keywords)} keywords")
+
+            if int(Config.TYPE_CRAWL) == 0:
+                for keyword in keywords:
+                    word = keyword["query"]
+                    posts = await crawl_threads(page=playwright_page, keyword=word, max_posts=70)
+                    all_posts.extend(posts)
+            elif int(Config.TYPE_CRAWL) == 1:
+                for account in accounts:
+                    word = account["query"]
+                    posts = await crawl_threads(page=playwright_page, account=word, max_posts=70)
+                    all_posts.extend(posts)
+            else:
+                posts = await crawl_threads(page=playwright_page, max_posts=70)
+                all_posts.extend(posts)
+
+        if all_posts:
+            logger.info(f"✓ Crawled {len(all_posts)} posts")
+            push_data_to_kafka("vnsocial_indexing_crawl_threads",all_posts)
+            # save_json_to_file(all_posts, "posts")
 
             logger.info("\nCrawling replies...")
 
@@ -262,20 +286,20 @@ async def main():
                 "graphql": []
             }
 
-            for idx, post in enumerate(posts):
+            for idx, post in enumerate(all_posts):
                 if post['numComments'] > 0:
                     logger.info(f"\n--- Post {idx + 1} ({post['numComments']} comments) ---")
                     logger.info(f"URL: {post['postLink']}")
 
                     logger.info("\nMethod : GraphQL")
                     graphql_replies = await crawl_replies_graphql(
-                        page=page,
+                        page=playwright_page,
                         post_link=post['postLink'],
                         doc_id=post["docId"],
-                        max_replies=20
+                        max_replies=30
                     )
 
-                    # push_data_to_kafka("vnsocial_indexing_crawl_threads_comment", graphql_replies)
+                    push_data_to_kafka("vnsocial_indexing_crawl_threads_comment", graphql_replies)
 
                     results["graphql"].extend(graphql_replies)
                     logger.info(f"GraphQL Result: {len(graphql_replies)} replies\n")
@@ -285,7 +309,7 @@ async def main():
 
             # Save results
             if results["graphql"]:
-                save_json_to_file(results["graphql"], "replies_graphql")
+                # save_json_to_file(results["graphql"], "replies_graphql")
                 logger.info(f"✓ GraphQL replies saved: {len(results['graphql'])}")
 
 

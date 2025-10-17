@@ -12,5 +12,8 @@ class Config:
     KAFKA_SASL_USERNAME = os.getenv("KAFKA_SASL_USERNAME", "")
     KAFKA_SASL_PASSWORD = os.getenv("KAFKA_SASL_PASSWORD", "")
 
+    TYPE_CRAWL = os.getenv("TYPE_CRAWL", "")
+
+
 
 

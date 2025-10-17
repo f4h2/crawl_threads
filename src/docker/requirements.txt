@@ -5,3 +5,7 @@ python-json-logger
 pymongo
 kafka-python
 dotenv
+playwright
+playwright-stealth
+jmespath
+

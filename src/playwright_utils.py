@@ -52,8 +52,8 @@ async def init_playwright_async(headless=True, slow_mo=50, proxy=None, user_data
         args.append(f"--user-agent={user_agent}")
 
         browser = await playwright.chromium.launch_persistent_context(
-            # user_data_dir=str(user_data_dir),
-            user_data_dir="/home/loc/my_playwright_profiles/account1",
+            user_data_dir=str(user_data_dir),
+            # user_data_dir="/home/loc/my_playwright_profiles/account1",
             channel="chrome",
             headless=headless,
             viewport={'width': 1920, 'height': 1080},

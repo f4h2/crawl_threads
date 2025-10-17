@@ -1,4 +1,3 @@
-import hashlib
 import json
 import logging
 import os
@@ -61,7 +60,7 @@ def extract_post_data(post_node, x):
 
         # Lấy thông tin cơ bản từ thread_items
         if x==0:
-            thread_items = post_node.get('thread_items', [])
+            thread_items = post_node.get("thread",{}).get('thread_items', [])
         elif x==1:
             thread_items = post_node.get('thread_items', [])
         elif x==2:
@@ -367,3 +366,39 @@ def push_data_to_kafka(topic, datas):
         producer.flush()
     except Exception as e:
         logger.error(f"Kafka push error: {e}")
+
+
+def get_accounts_and_keywords(mongo_conn, page, limit: int = 10):
+    try:
+        client = mongo_conn.get_client()
+        db = client["threads_crawler"]
+        skip = (page - 1) * limit
+        # lấy dữ liệu từ collection account
+        accounts_cursor = db.accounts.find().skip(skip).limit(limit)
+        accounts = list(accounts_cursor)
+
+        # lấy dữ liệu từ collection key_word
+        keywords_cursor = db.keywords.find().skip(skip).limit(limit)
+        keywords = list(keywords_cursor)
+
+        return accounts, keywords
+
+    except Exception as e:
+        logger.error(
+            "Error in get_accounts_and_keywords | page=%s, limit=%s | error=%s",
+            page, limit, str(e),
+            exc_info=True
+        )
+        return [], []
+
+
+def get_total_pages(mongo_conn, limit=10):
+    client = mongo_conn.get_client()
+    db = client["threads_crawler"]
+    total_accounts = db.accounts.count_documents({})
+    total_keywords = db.keywords.count_documents({})
+    total_pages = max(
+        (total_accounts + limit - 1) // limit,
+        (total_keywords + limit - 1) // limit
+    )
+    return total_pages
