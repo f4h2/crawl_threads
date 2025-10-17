@@ -1,0 +1,306 @@
+import asyncio
+import json
+from datetime import datetime
+import pytz
+from playwright.async_api import async_playwright
+import logging
+import random
+import re
+
+from playwright_utils import init_playwright_async, close_playwright_async
+from logger_config import setup_logging
+from utils import random_delay
+from utils import extract_post_data, extract_reply_data, save_json_to_file, human_like_hover, human_like_scroll, \
+    push_data_to_kafka
+
+setup_logging()
+logger = logging.getLogger(__name__)
+tz = pytz.timezone("Asia/Ho_Chi_Minh")
+
+
+
+async def crawl_threads(page, keyword=None, account=None, max_posts=10):
+    """Crawl posts từ feed"""
+    all_posts = []
+    posts_collected = 0
+    graphql_responses_posts = []
+
+    async def handle_response_post(response):
+        try:
+            if 'graphql/query' in response.url and response.status == 200:
+                if response.request.post_data:
+                    request_body = response.request.post_data
+                    # if 'BarcelonaFeedPaginationDirectQuery' in request_body or 'text_post_app_timeline' in request_body:
+                    if any(q in request_body for q in [
+                        'BarcelonaFeedPaginationDirectQuery',
+                        'text_post_app_timeline',
+                        'BarcelonaProfileThreadsTabRefetchableDirectQuery'
+                    ]):
+                        response_data = await response.json()
+                        graphql_responses_posts.append(response_data)
+        except Exception as e:
+            logger.debug(f"Error: {e}")
+
+    page.on('response', handle_response_post)
+
+    try:
+        if keyword:
+            logger.info(f"Searching: {keyword}")
+            await page.goto(f'https://www.threads.net/search?q={keyword}', wait_until='domcontentloaded', timeout=60000)
+        elif account:
+            account = account.lstrip('@')
+            logger.info(f"Visiting: @{account}")
+            await page.goto(f'https://www.threads.net/@{account}', wait_until='domcontentloaded', timeout=60000)
+        else:
+            logger.info("Loading feed...")
+            await page.goto('https://www.threads.net/', wait_until='domcontentloaded', timeout=60000)
+
+        await random_delay(2, 4)
+
+        try:
+            login_button = await page.wait_for_selector('button:has-text("Log in")', timeout=5000)
+            if login_button:
+                logger.warning("Need login - waiting 60 seconds...")
+                await asyncio.sleep(60)
+        except:
+            logger.info("Already logged in")
+            await page.evaluate('window.scrollTo(0, document.body.scrollHeight)')
+            logger.info("→ Cuộn xong, tiếp tục...")
+
+        await human_like_hover(page)
+        await human_like_scroll(page, duration=3)
+        await random_delay(1, 2)
+
+        logger.info("Scrolling to load posts...")
+        scroll_count = 0
+        for i in range(20):
+            await page.evaluate('window.scrollTo(0, document.body.scrollHeight)')
+            await random_delay(1, 1.5)
+
+        while posts_collected < max_posts and scroll_count < 25:
+            await page.evaluate('window.scrollTo(0, document.body.scrollHeight)')
+            await random_delay(1.5, 3)
+            # await human_like_scroll(page, duration=2)
+            # await human_like_hover(page)
+
+            if graphql_responses_posts:
+                for response_data in graphql_responses_posts:
+                    try:
+                        # feed_data = response_data.get('data', {}).get('feedData', {})
+                        if keyword:
+                            feed_data = response_data.get('data', {}).get('searchResults', {})
+                            edges = feed_data.get('edges', [])
+
+                            for edge in edges:
+                                if posts_collected >= max_posts:
+                                    break
+
+                                node = edge.get('node', {})
+                                post_data = extract_post_data(node, 0)
+
+                                if post_data and post_data['docId'] not in [p['docId'] for p in all_posts]:
+                                    all_posts.append(post_data)
+                                    posts_collected += 1
+                                    logger.info(f"✓ Post-account {posts_collected}")
+                        elif account:
+                            feed_data = response_data.get('data', {}).get('mediaData', {})
+                            edges = feed_data.get('edges', [])
+
+                            for edge in edges:
+                                if posts_collected >= max_posts:
+                                    break
+
+                                node = edge.get('node', {})
+                                post_data = extract_post_data(node, 1)
+
+                                if post_data and post_data['docId'] not in [p['docId'] for p in all_posts]:
+                                    all_posts.append(post_data)
+                                    posts_collected += 1
+                                    logger.info(f"✓ Post-account {posts_collected}")
+                        else:
+                            feed_data = response_data.get('data', {}).get('feedData', {})
+                            edges = feed_data.get('edges', [])
+
+                            for edge in edges:
+                                if posts_collected >= max_posts:
+                                    break
+
+                                node = edge.get('node', {})
+                                post_data = extract_post_data(node,2)
+
+                                if post_data and post_data['docId'] not in [p['docId'] for p in all_posts]:
+                                    all_posts.append(post_data)
+                                    posts_collected += 1
+                                    logger.info(f"✓ Post {posts_collected}")
+                    except Exception as e:
+                        logger.debug(f"Error: {e}")
+
+                graphql_responses_posts.clear()
+
+            scroll_count += 1
+            await random_delay(0, 1)
+
+        logger.info(f"Crawled {len(all_posts)} posts")
+
+    except Exception as e:
+        logger.error(f"Error: {e}", exc_info=True)
+    finally:
+        try:
+            page.remove_listener('response', handle_response_post)
+        except:
+            pass
+
+    return all_posts
+
+
+async def crawl_replies_graphql(page, post_link,doc_id, max_replies=30):
+    all_replies = []
+    graphql_responses = []
+
+    async def handle_reply_response(response):
+        try:
+            if 'graphql/query' in response.url and response.status == 200:
+                if response.request.post_data:
+                    request_body = response.request.post_data
+                    if 'BarcelonaPostPageRefetchableDirectQuery' in request_body:
+                        response_data = await response.json()
+                        graphql_responses.append(response_data)
+                        logger.info(f"  ✓ GraphQL response captured")
+        except Exception as e:
+            logger.debug(f"Error: {e}")
+
+    page.on('response', handle_reply_response)
+
+    try:
+        logger.info(f"[GraphQL Method] Loading: {post_link}")
+        await page.goto(post_link, wait_until='domcontentloaded', timeout=60000)
+        await random_delay(2, 4)
+        await human_like_scroll(page, duration=2)
+        await human_like_hover(page)
+
+        logger.info("Scrolling to trigger GraphQL requests...")
+        for i in range(20):
+            await page.evaluate('window.scrollBy(0, 500)')
+            await random_delay(1, 1.5)
+            # await human_like_scroll(page, duration=2)
+            # await human_like_hover(page)
+
+        # Parse GraphQL responses
+        logger.info(f"Processing {len(graphql_responses)} GraphQL responses...")
+        for response_data in graphql_responses:
+            try:
+                # Tìm thread_items trong response
+                data = response_data.get('data', {})
+
+                # Cách 1: Từ xdt_api__v1__text_feed__media_id__replies__connection
+                thread_data = data.get('xdt_api__v1__text_feed__media_id__replies__connection', {})
+                edges = thread_data.get('edges', [])
+
+                if not edges:
+                    data_nested = data.get('data', {})
+                    edges = data_nested.get('edges', [])
+
+                logger.info(f"  Found {len(edges)} edges in response")
+
+                for edge in edges:
+                    if len(all_replies) >= max_replies:
+                        break
+
+                    node = edge.get('node', {})
+                    reply_datas = extract_reply_data(node,doc_id)
+
+                    if isinstance(reply_datas, list):
+                        for reply_data in reply_datas:
+                            if reply_data:
+                                all_replies.append(reply_data)
+                                logger.info(f"  ✓ Reply {len(all_replies)}: {reply_data.get('userName')}")
+                    else:
+                        if reply_datas:
+                            all_replies.append(reply_datas)
+                            logger.info(f"  ✓ Reply {len(all_replies)}: {reply_datas.get('userName')}")
+
+            except Exception as e:
+                logger.debug(f"Error parsing GraphQL: {e}")
+
+    except Exception as e:
+        logger.error(f"GraphQL Error: {e}", exc_info=True)
+
+    finally:
+        try:
+            page.remove_listener('response', handle_reply_response)
+        except:
+            pass
+
+    return all_replies
+
+
+async def main():
+    playwright, browser, context, page = await init_playwright_async(
+        headless=False,
+        slow_mo=100
+    )
+
+    try:
+        logger.info("=" * 80)
+        logger.info("THREADS CRAWLER ")
+        logger.info("=" * 80)
+
+        # Step 1: Crawl posts
+        logger.info("\n[STEP 1] Crawling posts...")
+
+        posts = await crawl_threads(page=page,account="everydayisjuneteenth", max_posts=50)
+        # posts = await crawl_threads(page=page,keyword="america", max_posts=50)
+
+        if posts:
+            logger.info(f"✓ Crawled {len(posts)} posts")
+            # push_data_to_kafka("vnsocial_indexing_crawl_threads",posts)
+            save_json_to_file(posts, "posts")
+
+            logger.info("\nCrawling replies...")
+
+            results = {
+                "graphql": []
+            }
+
+            for idx, post in enumerate(posts):
+                if post['numComments'] > 0:
+                    logger.info(f"\n--- Post {idx + 1} ({post['numComments']} comments) ---")
+                    logger.info(f"URL: {post['postLink']}")
+
+                    logger.info("\nMethod : GraphQL")
+                    graphql_replies = await crawl_replies_graphql(
+                        page=page,
+                        post_link=post['postLink'],
+                        doc_id=post["docId"],
+                        max_replies=20
+                    )
+
+                    # push_data_to_kafka("vnsocial_indexing_crawl_threads_comment", graphql_replies)
+
+                    results["graphql"].extend(graphql_replies)
+                    logger.info(f"GraphQL Result: {len(graphql_replies)} replies\n")
+
+                    await random_delay(2, 4)
+
+
+            # Save results
+            if results["graphql"]:
+                save_json_to_file(results["graphql"], "replies_graphql")
+                logger.info(f"✓ GraphQL replies saved: {len(results['graphql'])}")
+
+
+            # Comparison
+            logger.info("\n" + "=" * 80)
+            logger.info("=" * 80)
+            logger.info(f"GraphQL Method: {len(results['graphql'])} replies")
+            logger.info("=" * 80)
+
+    except Exception as e:
+        logger.error(f"Error: {e}", exc_info=True)
+
+    finally:
+        await close_playwright_async(playwright, browser)
+
+
+if __name__ == "__main__":
+    asyncio.run(main())

@@ -1,0 +1,7 @@
+pytz
+google-api-python-client
+pandas
+python-json-logger
+pymongo
+kafka-python
+dotenv
