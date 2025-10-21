@@ -1,18 +1,14 @@
 import asyncio
 from playwright.async_api import async_playwright
 import logging
-from pathlib import Path
-from playwright_stealth import stealth_async
-
 
 from logger_config import setup_logging
-from src.playwright_stealth_inject import _inject_complete_stealth
 
 # Thiết lập logging
 setup_logging()
 logger = logging.getLogger("playwright_utils")
 
-async def init_playwright_async(headless=True, slow_mo=50, proxy=None, user_data_dir="user_data"):
+async def init_playwright_async(headless=True, slow_mo=50, proxy=None, user_data_dir="user_data_1"):
     """
     Khởi tạo Playwright instance bất đồng bộ.
 
@@ -53,7 +49,7 @@ async def init_playwright_async(headless=True, slow_mo=50, proxy=None, user_data
 
         browser = await playwright.chromium.launch_persistent_context(
             user_data_dir=str(user_data_dir),
-            # user_data_dir="/home/loc/my_playwright_profiles/account1",
+            # user_data_dir="/home/loc/Downloads/VNPT/crawl_threads/crawl_threads/src/profile/Profile_3",
             channel="chrome",
             headless=headless,
             viewport={'width': 1920, 'height': 1080},
@@ -79,6 +75,7 @@ async def init_playwright_async(headless=True, slow_mo=50, proxy=None, user_data
     except Exception as e:
         logger.error(f"Lỗi khởi tạo Playwright: {e}")
         raise
+
 
 async def close_playwright_async(playwright, browser=None, context=None):
     """

@@ -8,4 +8,4 @@ dotenv
 playwright
 playwright-stealth
 jmespath
-
+tenacity

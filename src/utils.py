@@ -9,7 +9,7 @@ import pytz
 import jmespath
 
 from logger_config import setup_logging
-from src.connection.kafkaConnection import KafkaConnection
+from connection.kafkaConnection import KafkaConnection
 
 setup_logging()
 logger = logging.getLogger("utils")
@@ -290,19 +290,61 @@ def save_json_to_file(data, filename=None, output_dir="data"):
         print(f"❌ Lỗi khi lưu file JSON: {e}")
         return None
 
+#
+# async def human_like_hover(page, selector=None, duration=1.5):
+#     """
+#     Di chuột giả lập như người thật, có thể hover selector hoặc ngẫu nhiên trên trang.
+#     """
+#     try:
+#         viewport = page.viewport_size
+#         if not viewport:
+#             return
+#
+#         width, height = viewport['width'], viewport['height']
+#         steps = random.randint(5, 12)
+#
+#         if selector:
+#             element = await page.query_selector(selector)
+#             if not element:
+#                 return
+#             box = await element.bounding_box()
+#             if not box:
+#                 return
+#
+#             x_end = box["x"] + box["width"] / 2
+#             y_end = box["y"] + box["height"] / 2
+#         else:
+#             # Di ngẫu nhiên trong vùng hiển thị
+#             x_end = random.randint(100, width - 100)
+#             y_end = random.randint(100, height - 100)
+#
+#         # Lấy vị trí bắt đầu ngẫu nhiên
+#         x_start = random.randint(0, width)
+#         y_start = random.randint(0, height)
+#
+#         for i in range(steps):
+#             x = x_start + (x_end - x_start) * (i / steps)
+#             y = y_start + (y_end - y_start) * (i / steps)
+#             await page.mouse.move(x, y)
+#             await asyncio.sleep(duration / steps)
+#
+#         await asyncio.sleep(random.uniform(0.3, 0.8))
+#     except Exception as e:
+#         print(f"[hover] Error: {e}")
 
 async def human_like_hover(page, selector=None, duration=1.5):
     """
-    Di chuột giả lập như người thật, có thể hover selector hoặc ngẫu nhiên trên trang.
+    Di chuyển chuột mô phỏng người thật:
+    - Có quán tính, rung nhẹ, độ chính xác không tuyệt đối
+    - Dừng giữa đường, đổi hướng, vi chỉnh gần mục tiêu
     """
     try:
         viewport = page.viewport_size
         if not viewport:
             return
-
         width, height = viewport['width'], viewport['height']
-        steps = random.randint(5, 12)
 
+        # Xác định điểm đích
         if selector:
             element = await page.query_selector(selector)
             if not element:
@@ -310,25 +352,50 @@ async def human_like_hover(page, selector=None, duration=1.5):
             box = await element.bounding_box()
             if not box:
                 return
-
-            x_end = box["x"] + box["width"] / 2
-            y_end = box["y"] + box["height"] / 2
+            x_target = box["x"] + box["width"] / 2
+            y_target = box["y"] + box["height"] / 2
         else:
-            # Di ngẫu nhiên trong vùng hiển thị
-            x_end = random.randint(100, width - 100)
-            y_end = random.randint(100, height - 100)
+            x_target = random.randint(100, width - 100)
+            y_target = random.randint(100, height - 100)
 
-        # Lấy vị trí bắt đầu ngẫu nhiên
+        # Điểm bắt đầu ngẫu nhiên
         x_start = random.randint(0, width)
         y_start = random.randint(0, height)
 
-        for i in range(steps):
-            x = x_start + (x_end - x_start) * (i / steps)
-            y = y_start + (y_end - y_start) * (i / steps)
-            await page.mouse.move(x, y)
-            await asyncio.sleep(duration / steps)
+        # Số bước và độ trễ mỗi bước
+        steps = random.randint(12, 25)
+        total_time = duration + random.uniform(-0.3, 0.5)
 
+        # Hàm easing (ease in/out như chuyển động tay)
+        def ease(t): return 3 * t**2 - 2 * t**3
+
+        for i in range(steps):
+            t = ease(i / steps)
+            x = x_start + (x_target - x_start) * t
+            y = y_start + (y_target - y_start) * t
+
+            # Thêm jitter nhẹ để giả lập run tay
+            x += random.uniform(-2, 2)
+            y += random.uniform(-2, 2)
+
+            await page.mouse.move(x, y, steps=1)
+            await asyncio.sleep(total_time / steps)
+
+            # Thỉnh thoảng dừng hoặc đảo hướng nhẹ
+            if random.random() < 0.1:
+                await asyncio.sleep(random.uniform(0.2, 0.5))
+                if random.random() < 0.3:
+                    x_target += random.uniform(-10, 10)
+                    y_target += random.uniform(-10, 10)
+
+        # Vi chỉnh hover
         await asyncio.sleep(random.uniform(0.3, 0.8))
+        micro_moves = random.randint(3, 6)
+        for _ in range(micro_moves):
+            dx, dy = random.uniform(-3, 3), random.uniform(-3, 3)
+            await page.mouse.move(x_target + dx, y_target + dy, steps=2)
+            await asyncio.sleep(random.uniform(0.05, 0.15))
+
     except Exception as e:
         print(f"[hover] Error: {e}")
 
@@ -339,18 +406,66 @@ async def random_delay(min_sec=1, max_sec=3):
     await asyncio.sleep(delay)
 
 
+# async def human_like_scroll(page, duration=5):
+#     """Cuộn giống con người"""
+#     start_time = asyncio.get_event_loop().time()
+#     while (asyncio.get_event_loop().time() - start_time) < duration:
+#         await page.mouse.move(
+#             random.randint(100, 1800),
+#             random.randint(200, 900),
+#             steps=random.randint(10, 20)
+#         )
+#         await asyncio.sleep(random.uniform(0.2, 0.5))
+#         await page.mouse.wheel(0, random.randint(200, 600))
+#         await asyncio.sleep(random.uniform(0.8, 2.5))
+
+
 async def human_like_scroll(page, duration=5):
-    """Cuộn giống con người"""
+    """
+    Cuộn trang giống hành vi của con người thật:
+    - Cuộn xen kẽ lên xuống nhẹ
+    - Dừng đọc, dừng nghỉ, điều chỉnh chuột
+    - Có quán tính và dao động tốc độ
+    """
     start_time = asyncio.get_event_loop().time()
-    while (asyncio.get_event_loop().time() - start_time) < duration:
-        await page.mouse.move(
-            random.randint(100, 1800),
-            random.randint(200, 900),
-            steps=random.randint(10, 20)
-        )
-        await asyncio.sleep(random.uniform(0.2, 0.5))
-        await page.mouse.wheel(0, random.randint(200, 600))
-        await asyncio.sleep(random.uniform(0.8, 2.5))
+    elapsed = 0
+    scroll_position = 0
+    velocity = 0
+
+    while elapsed < duration:
+        # Tốc độ cuộn và hướng thay đổi theo thời gian (người đọc ngắt quãng)
+        direction = random.choice([1, 1, 1, -1])  # thường là xuống
+        acceleration = random.uniform(200, 800) * direction
+        velocity += acceleration * 0.01
+        velocity *= 0.85  # giảm dần (quán tính)
+        scroll_delta = int(velocity * 0.05)
+
+        # Thực hiện cuộn
+        await page.mouse.wheel(0, scroll_delta)
+        scroll_position += scroll_delta
+
+        # Di chuyển chuột nhẹ theo khi cuộn (như người đang di chuyển mắt)
+        if random.random() < 0.3:
+            await page.mouse.move(
+                random.randint(300, 1200),
+                random.randint(200, 800),
+                steps=random.randint(10, 25)
+            )
+
+        # Tạm dừng ngẫu nhiên mô phỏng dừng đọc
+        if random.random() < 0.15:
+            pause = random.uniform(1.0, 2.5)
+            await asyncio.sleep(pause)
+        else:
+            await asyncio.sleep(random.uniform(0.05, 0.2))
+
+        elapsed = asyncio.get_event_loop().time() - start_time
+
+    # Cuộn ngược nhẹ như người điều chỉnh vị trí
+    if random.random() < 0.4:
+        await page.mouse.wheel(0, -random.randint(200, 600))
+        await asyncio.sleep(random.uniform(0.5, 1.2))
+
 
 
 def push_data_to_kafka(topic, datas):

@@ -1,7 +1,7 @@
 import asyncio
 import pytz
 import logging
-
+from datetime import datetime
 
 from playwright_utils import init_playwright_async, close_playwright_async
 from logger_config import setup_logging
@@ -22,6 +22,9 @@ async def crawl_threads(page, keyword=None, account=None, max_posts=10):
     all_posts = []
     posts_collected = 0
     graphql_responses_posts = []
+
+    await page.goto('https://www.threads.net/', wait_until='domcontentloaded', timeout=60000)
+    await random_delay(2, 6)
 
     async def handle_response_post(response):
         try:
@@ -73,15 +76,15 @@ async def crawl_threads(page, keyword=None, account=None, max_posts=10):
 
         logger.info("Scrolling to load posts...")
         scroll_count = 0
-        for i in range(20):
+        for i in range(3):
             await page.evaluate('window.scrollTo(0, document.body.scrollHeight)')
-            await random_delay(1, 1.5)
+            await random_delay(3, 4.5)
 
         while posts_collected < max_posts and scroll_count < 25:
             await page.evaluate('window.scrollTo(0, document.body.scrollHeight)')
-            await random_delay(1.5, 3)
-            # await human_like_scroll(page, duration=2)
-            # await human_like_hover(page)
+            await random_delay(2.5, 10)
+            await human_like_scroll(page, duration=2)
+            await human_like_hover(page)
 
             if graphql_responses_posts:
                 for response_data in graphql_responses_posts:
@@ -181,11 +184,11 @@ async def crawl_replies_graphql(page, post_link,doc_id, max_replies=30):
         await human_like_hover(page)
 
         logger.info("Scrolling to trigger GraphQL requests...")
-        for i in range(25):
+        for i in range(3):
             await page.evaluate('window.scrollBy(0, 500)')
-            await random_delay(1, 1.5)
-            # await human_like_scroll(page, duration=2)
-            # await human_like_hover(page)
+            await random_delay(5, 10)
+            await human_like_scroll(page, duration=2)
+            await human_like_hover(page)
 
         # Parse GraphQL responses
         logger.info(f"Processing {len(graphql_responses)} GraphQL responses...")
@@ -264,15 +267,15 @@ async def main():
             if int(Config.TYPE_CRAWL) == 0:
                 for keyword in keywords:
                     word = keyword["query"]
-                    posts = await crawl_threads(page=playwright_page, keyword=word, max_posts=70)
+                    posts = await crawl_threads(page=playwright_page, keyword=word, max_posts=50)
                     all_posts.extend(posts)
             elif int(Config.TYPE_CRAWL) == 1:
                 for account in accounts:
                     word = account["query"]
-                    posts = await crawl_threads(page=playwright_page, account=word, max_posts=70)
+                    posts = await crawl_threads(page=playwright_page, account=word, max_posts=50)
                     all_posts.extend(posts)
             else:
-                posts = await crawl_threads(page=playwright_page, max_posts=70)
+                posts = await crawl_threads(page=playwright_page, max_posts=50)
                 all_posts.extend(posts)
 
         if all_posts:
@@ -287,7 +290,7 @@ async def main():
             }
 
             for idx, post in enumerate(all_posts):
-                if post['numComments'] > 0:
+                if post['numComments'] > 10:
                     logger.info(f"\n--- Post {idx + 1} ({post['numComments']} comments) ---")
                     logger.info(f"URL: {post['postLink']}")
 
@@ -300,18 +303,15 @@ async def main():
                     )
 
                     push_data_to_kafka("vnsocial_indexing_crawl_threads_comment", graphql_replies)
-
                     results["graphql"].extend(graphql_replies)
                     logger.info(f"GraphQL Result: {len(graphql_replies)} replies\n")
 
-                    await random_delay(2, 4)
-
+                    await random_delay(40, 60)
 
             # Save results
             if results["graphql"]:
                 # save_json_to_file(results["graphql"], "replies_graphql")
                 logger.info(f"✓ GraphQL replies saved: {len(results['graphql'])}")
-
 
             # Comparison
             logger.info("\n" + "=" * 80)
@@ -325,6 +325,12 @@ async def main():
     finally:
         await close_playwright_async(playwright, browser)
 
+async def run_periodic_job():
+    while True:
+        logger.info(f"Starting crawl job at {datetime.now(tz).strftime('%Y-%m-%d %H:%M:%S')}")
+        await main()  # Chạy job crawl
+        logger.info("Job completed, waiting for next run in 1 hour...")
+        await asyncio.sleep(10800)  # Chờ 1 giờ (3600 giây)
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    asyncio.run(run_periodic_job())
